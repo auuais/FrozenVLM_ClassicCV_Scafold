@@ -1,0 +1,3 @@
+model,feature_dim,n,lambda,probe_mae,probe_within5,chance_mae,model_text_mae,verdict
+qwen2.5-vl-3b,2048,96,1.0,15.813,0.167,36.423,36.646,EXPRESSION bottleneck (geometry IS in features)
+smolvlm2-2.2b,2048,96,1.0,18.203,0.177,36.423,42.079,EXPRESSION bottleneck (geometry IS in features)

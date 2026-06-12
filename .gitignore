@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local VLM/API runtime caches can become very large and are reproducible.
+output/vlm/cache/
+
+# Local backups are useful during experiments but should not be part of the public repo.
+output/vlm/backup_pre_session1/
+
+# Generated rendered variants/per-sample panels are reproducible and too large for GitHub.
+output/*/variants/
+output/*/per_sample/
+
+# QLoRA adapter weights exceed GitHub's normal file-size limit; regenerate or store via releases/LFS.
+models/**/adapter_model.safetensors
