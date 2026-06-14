@@ -349,6 +349,10 @@ def measure_angle(sample: AngleSample) -> AngleResult:
 
 
 def save_sample_figure(per_sample_dir: Path, sample: AngleSample, image: np.ndarray, result: AngleResult) -> None:
+    import os
+
+    if os.environ.get("MAR_SKIP_FIGURES") == "1":  # diagnostics only — skip on CPU-throttled pods
+        return
     fig, axes = plt.subplots(2, 2, figsize=(14, 12))
     plot_bgr(axes[0, 0], image, f"{sample.sample_id}: raw image")
     plot_bgr(axes[0, 1], result.candidate_visual, "Candidate lines near inferred vertex")

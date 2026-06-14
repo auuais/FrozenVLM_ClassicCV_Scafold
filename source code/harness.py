@@ -6,6 +6,17 @@ from pathlib import Path
 
 import numpy as np
 
+from common import ROOT_DIR
+
+
+def _portable_image_path(path_text: str) -> str:
+    """Store manifest image paths relative to the repo root so manifests work on any machine
+    (Windows local <-> Linux pod) without regeneration."""
+    try:
+        return str(Path(path_text).resolve().relative_to(ROOT_DIR)).replace("\\", "/")
+    except Exception:
+        return str(path_text)
+
 
 @dataclass
 class PromptVariant:
@@ -62,7 +73,9 @@ def write_manifest(path: Path, variants: list[PromptVariant]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
         for variant in variants:
-            handle.write(json.dumps(asdict(variant), ensure_ascii=True) + "\n")
+            payload = asdict(variant)
+            payload["image_path"] = _portable_image_path(str(payload["image_path"]))
+            handle.write(json.dumps(payload, ensure_ascii=True) + "\n")
 
 
 def load_manifest(path: Path) -> list[dict[str, object]]:
@@ -71,7 +84,11 @@ def load_manifest(path: Path) -> list[dict[str, object]]:
         for line in handle:
             line = line.strip()
             if line:
-                rows.append(json.loads(line))
+                row = json.loads(line)
+                image_path = Path(str(row["image_path"]))
+                if not image_path.is_absolute():
+                    row["image_path"] = str(ROOT_DIR / image_path)
+                rows.append(row)
     return rows
 
 

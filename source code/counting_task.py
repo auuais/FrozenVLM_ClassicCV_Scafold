@@ -124,6 +124,10 @@ def count_sample(sample: CountingSample) -> CountingResult:
 
 
 def save_sample_figure(per_sample_dir: Path, sample: CountingSample, image: np.ndarray, result: CountingResult) -> None:
+    import os
+
+    if os.environ.get("MAR_SKIP_FIGURES") == "1":  # diagnostics only — skip on CPU-throttled pods
+        return
     fig, axes = plt.subplots(2, 2, figsize=(14, 12))
     plot_bgr(axes[0, 0], image, f"{sample.sample_id}: raw image")
     plot_gray(axes[0, 1], result.binary_mask, f"Binary mask (CC count={result.connected_components_count})")

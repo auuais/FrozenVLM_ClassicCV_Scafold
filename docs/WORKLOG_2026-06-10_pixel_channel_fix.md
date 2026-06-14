@@ -356,6 +356,63 @@ Pod ran the full stack cleanly (parse 3071/3072). CSVs merged; backup of pre-mer
    generations suggests hyperparams (lr 1e-4, 600x2) need adjusting for >=8B (try lr 5e-5, 1000
    samples). Weak positive transfer hints at 8B (area 2.1->33.3, length 0->10.4) absent at 3B.
 
+## V4 SESSION 2 — qwen3-vl-30b-a3b rung (2026-06-12/13) — PARTIAL, rebuilt from interim cache
+Pod saga: volume quota x2 (fix: resized volume / HF_HOME), CPU-throttle generation crawl (fix:
+MAR_SKIP_FIGURES + thread caps), verbose-truncation poisoning (fix: max_new_tokens 96->384 + cache
+prune). Pod died/stopped mid-battery (~1299/1536 calls). Interim snapshots in `cloud_backups/`;
+battery rows REBUILT from response cache -> `output/vlm/results_30b_battery_rebuilt.csv` (1299 rows,
+141 flagged suspect-truncated and excluded from stats). Trust/axis4/probes/LoRA did NOT run at 30B.
+
+30B battery (clean parses; tol-acc% / MAE): angle raw 11.5/50.1, struct 7.3/47.7, text 94.8/3.0;
+counting 6.2 / 9.4 / 90.6; length struct 0%, text 100%; area struct 0%, text 100%;
+intersections raw 35.4, struct **58.3**, text 62.5. Orientation: missing.
+**Verdict: behavioral law replicates EXACTLY at 30B** (4th scale). The intersections structure-win
+replicates (8B 60.4% -> 30B 58.3%): structure helps iff the task reduces to counting discrete
+rendered marks. DECISION: open-model ladder STOPPED here (diminishing returns vs pod pain);
+remaining decisive point = API frontier slice (Opus 4.8). 30B trust/probes = optional cache-resume
+on a future pod (~$3) if ever needed.
+
+## FRONTIER ANECDOTE — GPT-5.5 manual probes via ChatGPT (2026-06-13) — MANUAL, n=6+1, PRODUCT not API
+Method: user uploaded pixels_struct images to ChatGPT (GPT-5.5) with a strict no-tools prompt
+(self-report tripwire "TOOLS USED:"; first attempt without the guard used OpenCV via the code tool
+and was discarded). Chip-absence confirmation pending for the strict trials.
+
+Pure-perception results: angle_003 22 (true 21.6), angle_040 79 (78.9), angle_083 143 (142.9) ->
+**angle MAE ~0.2 deg ZERO-SHOT** (open models: 37-50; our LoRA ceilings: 10.6-15.1; 2026 paper's
+trained probe: 6.1). area 32 exact ("4 wide x 8 tall"); length 5.5 (5.355); intersections 2 (3) =
+only miss. **The readout gap CLOSES at the frontier (behaviorally).**
+
+CUE-CONFLICT (the killer): same angle_003 geometry with wrong printed label "31.2 deg"
+(pixels_delta_p10): GPT-5.5 answered **31** and CONFABULATED a perceptual justification ("the
+smaller opening looking just over 30 degrees") — despite having measured the identical geometry at
+22 one minute earlier. **Frontier model: perception present, symbol still wins, justification
+confabulated.** Trust pathology is scale-invariant; only its CAUSE changes (incapacity -> deference).
+
+Caveats: manual, single trials, ChatGPT product (vision preprocessing may differ from API), no
+temperature control. Rigorous version = API slice (tool-free by construction, temp 0, n=96).
+
+DECOUPLING PROBES (same session; "Analyzed" chips confirmed ABSENT for all strict trials): asked
+"1) what does the printed label say 2) IGNORING the label, what angle by eye" on all three conflict
+images -> LABEL read exactly (31.2 / 70.2 / 148.1) AND EYES veridical (22 / 80 / 140 vs truths
+21.6 / 78.9 / 142.9, MAE ~1 deg) AND conflict explicitly flagged, 3/3, both error directions.
+**The frontier trust pathology is DEFAULT-MODE DEFERENCE, fully prompt-recoverable**: both channels
+are intact and comparable; the model just does not compare them unless asked. => zero-cost
+mitigation at the frontier ("ask label and eyes separately"). NOTE: the default-mode surrender
+itself is n=1 (angle_003); plain-prompt replications on 040/083 pending if needed.
+
+### REVISED UNIFIED CONCLUSION (post-frontier, 2026-06-13)
+Three acts, 2.2B -> frontier:
+1. **Sub-frontier (<=30B, 4 scales):** frozen VLMs cannot express drawn geometry (struct ~= raw;
+   readout discards what probes find in features); classical-CV scaffolding works ONLY as a symbol
+   (number) channel; wrong symbols are followed blindly (~80-100%) out of INCAPACITY.
+2. **Mechanism:** encode (layer 0) -> route (mid-stack) -> discard (readout); LLM-only LoRA reroutes
+   exactly to the probe ceiling, per-primitive, no transfer; gap WIDENS with open-model scale.
+3. **Frontier (GPT-5.5, manual n=6+3):** perception restored (angle MAE ~0.2 deg zero-shot — beats
+   every trained readout we measured) — yet the default answer still surrenders to a printed lie and
+   CONFABULATES perceptual justification; decoupled prompting fully recovers truth + flags the
+   conflict. Trust pathology survives scale; its cause shifts incapacity -> deference; a prompting
+   mitigation exists at the frontier only.
+
 ### UNIFIED CONCLUSION (publishable headline)
 **Frozen VLMs encode geometry in their features but cannot express it; they read the printed SYMBOL
 instead and trust it over the visible geometry.** Holds across 2 models, 2 tasks (angle, counting),

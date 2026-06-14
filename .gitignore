@@ -8,6 +8,11 @@ output/vlm/cache/
 
 # Local backups are useful during experiments but should not be part of the public repo.
 output/vlm/backup_pre_session1/
+cloud_backups/
+cloud/interim_*.zip
+cloud/nohup_*.log
+paper_assets/
+paper_latex/
 
 # Generated rendered variants/per-sample panels are reproducible and too large for GitHub.
 output/*/variants/

@@ -7,6 +7,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+# Containers report the HOST's core count while cgroups cap the usable cores; OpenCV then
+# oversubscribes its thread pool and heavy ops (watershed/distanceTransform) thrash ~100x slow
+# (40-minute "hang" on a RunPod A100 pod). Cap it — 4 threads is plenty for 720px images.
+cv2.setNumThreads(4)
+
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT_DIR / "data"

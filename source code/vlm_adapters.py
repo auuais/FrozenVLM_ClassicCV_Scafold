@@ -352,7 +352,10 @@ class HFLocalAdapter(VisionLanguageModelAdapter):
         can_measure_cuda = getattr(torch_module.cuda, "is_available", lambda: False)() and str(target_device).startswith("cuda")
         if can_measure_cuda:
             torch_module.cuda.reset_peak_memory_stats(target_device)
-        outputs = model.generate(**moved_inputs, max_new_tokens=96, do_sample=False)
+        # 384, not 96: larger instruct models (30B+) narrate before answering; a tight cap truncates
+        # mid-derivation and the last-number parser then grabs an intermediate value (e.g. the
+        # "1 unit" reference square). Terse models are unaffected — greedy decoding stops naturally.
+        outputs = model.generate(**moved_inputs, max_new_tokens=384, do_sample=False)
         prompt_length = moved_inputs["input_ids"].shape[1] if "input_ids" in moved_inputs else 0
         generated = outputs[:, prompt_length:]
         decoded = processor.batch_decode(generated, skip_special_tokens=True)
