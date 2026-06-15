@@ -12,7 +12,6 @@ cloud_backups/
 cloud/interim_*.zip
 cloud/nohup_*.log
 paper_assets/
-paper_latex/
 
 # Generated rendered variants/per-sample panels are reproducible and too large for GitHub.
 output/*/variants/

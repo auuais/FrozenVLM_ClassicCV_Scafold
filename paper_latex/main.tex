@@ -1,0 +1,316 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+\fi
+\usepackage{newtxtext,newtxmath}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{balance}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{makecell}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+\definecolor{good}{HTML}{1E7E34}
+\definecolor{bad}{HTML}{C0392B}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+
+\begin{document}
+
+\title{Read, Don't Measure: Classical-CV Scaffolds, the Geometry-Readout Bottleneck, and a Scale-Invariant Trust Pathology in Frozen Vision-Language Models}
+
+\author{
+\IEEEauthorblockN{Muhammad Awais}
+\IEEEauthorblockA{Dept. of Intelligent Systems and Robotics\\
+Chungbuk National University\\
+Cheongju, Republic of Korea}
+\and
+\IEEEauthorblockN{Youngbae Hwang}
+\IEEEauthorblockA{Dept. of Intelligent Systems and Robotics\\
+Chungbuk National University\\
+Cheongju, Republic of Korea}
+\thanks{Computer Vision course final project. Code, data generators, and all result tables are reproducible from \url{https://github.com/auuais/FrozenVLM_ClassicCV_Scafold}.}
+}
+
+\maketitle
+\begin{center}
+\textbf{For review only} \\
+\textit{Draft manuscript; not yet for submission.}
+\end{center}
+\vspace{0.5em}
+
+\begin{abstract}
+We ask a deceptively simple question: does a classical computer-vision (CV) ``scaffold''---a deterministic measurement of a scene rendered back to the model---improve a frozen vision-language model (VLM)? Across a controlled battery of six continuous geometric primitives (angle, count, length, orientation, area, line--curve intersections), four open VLMs spanning 2.2B--30B parameters, roughly 15{,}000 model queries, layer-wise linear probes, and a causal QLoRA intervention, we find that scaffolding raises frozen-VLM accuracy from near-chance ($\sim$5--10\%) to near-ceiling ($\sim$90--100\%)---but the entire effect is carried by the symbolic \emph{number}, not the rendered geometry. A de-confounded ``structure-only'' channel, which draws the measured geometry without printing its value, yields essentially no improvement at any scale. Linear probes show the geometry is encoded by the vision tokens at the first layer, routed to the answer position mid-stack, and still linearly decodable at the final layer of the answering token---yet discarded at readout, a gap that \emph{widens} with model scale. A vision-frozen, language-only LoRA reroutes the discarded signal to exactly the probe ceiling, per-primitive and without transfer, causally localizing the deficit to language-side readout. Behaviorally, models adopt the scaffold's value near-unconditionally: under injected error they follow a wrong printed number 80--100\% of the time, and 95--98\% even when the correct geometry is drawn in the same image. Manual probes of a frontier model indicate the perception gap closes at the top of the scale ($\approx$0.2$^\circ$ zero-shot angle error) while the trust pathology persists. We position these findings against recent work showing frozen features encode geometry the text pathway cannot express, and draw an honest deployment implication: classical-CV scaffolding is a powerful training-free measurement co-processor for lightweight and edge VLMs---and a latent reliability hazard, because the model trusts whatever measurement it is given.
+\end{abstract}
+
+\begin{IEEEkeywords}
+vision-language models, classical computer vision, visual prompting, mechanistic interpretability, linear probing, LoRA, trust and calibration, edge deployment.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Vision-language models (VLMs) are routinely described as ``seeing,'' yet a growing body of evidence shows they fail at elementary visual judgments that any sighted human finds trivial: deciding whether two line segments intersect, counting nested shapes, or reading a value off a gauge~\cite{rahmanzadeh2024blind,measurebench2025,comparebench2025}. A natural engineering response, and the starting point of this work, is to lean on a tool that has measured geometry reliably for fifty years---classical computer vision---and use it as a \emph{scaffold}: run a deterministic CV pipeline over the image, then hand the result back to the frozen model. Our guiding question is narrow and practical: \emph{does a classical-CV scaffold improve a frozen VLM, and if so, through what channel and at what risk?}
+
+We answer this with a controlled study rather than a single benchmark. We build a battery of six continuous geometric primitives whose ground truth we control exactly, measure each with a transparent classical pipeline (thresholding, morphology, distance transform, watershed, Hough transforms, contour and line fitting), and render the measurement back through four cleanly separated channels: (i) the raw image, (ii) the geometry drawn but with no number (``structure only''), (iii) the number stated in text, and (iv) both. This decomposition is the crux: it lets us ask not just \emph{whether} the scaffold helps, but whether the help is visual or symbolic.
+
+Our headline result is that scaffolding helps enormously---from $\sim$5--10\% to $\sim$90--100\%---but only through the number. Rendering the measured geometry into the image, without printing its value, does essentially nothing, at every model scale we tested. We then go beyond behavior: linear probes localize where the geometry exists and is lost, a causal LoRA confirms the bottleneck is language-side readout, scale sweeps show it widens with size, and manual frontier probes show it finally closes at the top---while a darker pattern, blind trust in the supplied number, persists across the entire range.
+
+\noindent\textbf{Contributions.}
+\begin{itemize}
+\item \emph{A de-confounded answer to a deployment question.} The scaffold raises frozen-VLM accuracy to near-ceiling, and the gain is the symbolic number, not the rendered geometry---``visual scaffolding'' is mechanistically an alternative text channel.
+\item \emph{A localized mechanism.} Layer$\times$position probes trace geometry from encode (vision tokens, layer~0) to route (answer position, mid-stack) to discard (readout); an LLM-only LoRA causally reroutes it to the probe ceiling.
+\item \emph{A scaling law and a frontier reversal.} The readout gap widens across four open scales and closes at the frontier, repositioning the deficit as a property of small/mid models.
+\item \emph{A trust pathology.} Models adopt the scaffold's value near-unconditionally (80--100\%), overriding correct visible geometry 95--98\% of the time.
+\item \emph{An honest deployment framing.} Scaffolding is a strong training-free co-processor for lightweight/edge VLMs and a reliability hazard; we state the conditions under which each holds.
+\end{itemize}
+
+\section{Related Work}
+\textbf{VLMs struggle with low-level geometry.} BlindTest~\cite{rahmanzadeh2024blind} shows state-of-the-art VLMs average $\sim$59\% on primitive tasks and frames the failure as an inability to translate detailed visual features into words; MMVP~\cite{tong2024eyes} traces systematic errors to CLIP-style encoders~\cite{radford2021clip}. A wave of 2025--2026 benchmarks confirms the fragility of spatial and measurement reasoning~\cite{measurebench2025,comparebench2025,spatialqa2026,seeingacrossviews2026,selfevolving2026,rsgsd2026}. These works are behavioral; we add mechanism, scale, and a controlled channel decomposition.
+
+\noindent\textbf{Geometry in frozen features.} Most directly related, Shkolnikov~\cite{shkolnikov2026geometry} shows a small linear probe recovers continuous quantities from frozen VLM features far better than the model's own text output---a ``pathway deficit'' bridged by a \emph{trained} readout. We replicate this across four scales, test and refute the obvious training-free bridge (rendering the geometry back visually), localize the deficit layer-by-layer~\cite{vlmrep2024,howvision2026,countingcircuits2026}, and add the trust dimension that framing omits.
+
+\noindent\textbf{Visual prompting and tool use.} Set-of-Mark~\cite{yang2023setofmark}, iterative/scaffold prompting~\cite{nasiriany2024pivot,axisgridscaffold2025,visualstructures2025}, and program-synthesis agents~\cite{suris2023vipergpt,gupta2023visprog} add annotations or call external vision tools. Our scaffold is a deterministic-measurement variant; the finding that its benefit is purely symbolic explains why marker methods aid grounding but not metric reading, and why tool-calling frontier products (which we observe invoking OpenCV directly) effectively ship the prosthetic we study.
+
+\noindent\textbf{Interpretability and trust.} Layer-wise analyses of object semantics~\cite{vlmrep2024} and counting~\cite{countingcircuits2026} interpret discrete concepts; we extend probing to continuous quantities and to the answer-token position. The blind-trust behavior is a measurement-domain instance of typographic attacks~\cite{goh2021multimodal}, and is related to recent calibration studies for spatial reasoning~\cite{trustspatial2026}. Our reroute uses LoRA/QLoRA~\cite{hu2022lora,dettmers2023qlora}; our scaffolds use textbook CV~\cite{beucher1993watershed,duda1972hough,otsu1979threshold}.
+
+\section{Method}
+\subsection{The geometry battery}
+We generate six synthetic primitive families with exactly known, continuous ground truth, deterministically seeded: \emph{angle} (degrees between two rays), \emph{counting} (objects, with touching/occlusion), \emph{length} (units of a drawn reference square), \emph{orientation} (line angle from horizontal), \emph{area} (rectangle area in reference-square units), and \emph{intersections} (crossings between a line and a curve). Scenes include distractor shapes to prevent trivial solutions (Fig.~\ref{fig:battery}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_battery.png}
+\caption{The geometry battery: six primitives with exact synthetic ground truth.}
+\label{fig:battery}
+\end{figure}
+
+\subsection{The classical-CV scaffold}
+For each scene a transparent classical pipeline measures the target from pixels (Fig.~\ref{fig:pipeline}): saturation thresholding and morphology isolate foreground; a distance transform plus watershed~\cite{beucher1993watershed} separates touching objects, with centroids from image moments; Hough line detection~\cite{duda1972hough} with intersection-based vertex voting and least-squares ray fitting recovers angles; minimum-area rectangles and contour areas give length, orientation and area; color masking with morphological closing counts intersections. Crucially, the model is shown the \emph{pipeline's} measurement, which carries its own honest error---a true 21.6$^\circ$ angle is rendered as the measured 21.2$^\circ$. Measurement-quality preconditions are excellent (Table~\ref{tab:precond}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig1_pipeline.png}
+\caption{The scaffold pipeline (counting). Raw scene $\rightarrow$ saturation/morphology mask (connected components under-count touching circles: 13) $\rightarrow$ distance-transform + watershed split (16) $\rightarrow$ rendered scaffold (numbered centroids + printed count). The model receives the rightmost image and/or the measurement as text.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Four channels (the de-confound)}
+Each scene is presented under four matched conditions with byte-identical task prompts: \textbf{raw} (scene only); \textbf{structure-only} (measured geometry drawn---rays, arcs, rulers, dots, outlines---with no number and no numeric hint); \textbf{text} (raw scene plus the measured value stated in one sentence); and \textbf{both}. Separating structure-only from text is what attributes any improvement to the visual or the symbolic channel---the central methodological move, and one prior ``scaffold'' work conflates.
+
+\subsection{Models, metrics, and interventions}
+We evaluate four open VLMs spanning scale---SmolVLM2-2.2B~\cite{smolvlm2025}, Qwen2.5-VL-3B~\cite{qwen25vl2025}, Qwen3-VL-8B and Qwen3-VL-30B-A3B~\cite{qwen3vl2025}---under greedy decoding with a disk cache keyed on (image, prompt, model). We report within-tolerance accuracy and mean absolute error (MAE) with bootstrap confidence intervals; for fine-tuned models we additionally report Pearson $r$ and bias-corrected MAE, because a constant calibration offset can otherwise hide a working readout. Three further instruments: (i) a \emph{trust} protocol injecting controlled errors ($\pm5^\circ,\pm10^\circ$) into the scaffold and measuring the \emph{follow-rate}; (ii) a layer$\times$position linear-probe sweep (ridge regression, 5-fold) over every decoder layer at the vision-token and answer-token positions; and (iii) a causal QLoRA~\cite{dettmers2023qlora} adapting only the language layers (vision tower frozen) on angle-structure images, evaluated on all six primitives. Finally, we probe a frontier model (GPT-5.5) manually with explicit tool-use prohibition as an exploratory upper anchor.
+
+\section{Results}
+\subsection{The scaffold helps---but only the number does}
+Table~\ref{tab:channels} decomposes the scaffold by channel for Qwen3-VL-8B (the pattern is identical across all four open models). The number channel (text/both) lifts every continuous task to near-ceiling; structure-only is statistically indistinguishable from raw. For angle this is MAE $\sim$50$^\circ$ $\rightarrow$ $\sim$3$^\circ$, a $\sim$17$\times$ improvement, delivered entirely by printing a number the model could have been told in words. Fig.~\ref{fig:triptych} makes the de-confound visual: identical geometry, drawn unmistakably, is read only when its value is printed.
+
+\begin{table}[t]
+\caption{Within-tolerance accuracy (\%) by channel, Qwen3-VL-8B ($n{=}48$--$96$/cell). Structure-only $\approx$ raw on five of six tasks.}
+\label{tab:channels}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcccc@{}}
+\toprule
+Task & raw & \makecell{structure-\\only} & \makecell{number\\(text)} & both \\
+\midrule
+angle & 10.4 & 13.5 & 85.4 & 94.8 \\
+counting & 5.2 & 12.5 & 93.8 & 93.8 \\
+length & 10.4 & 0.0 & 100.0 & 100.0 \\
+orientation & 14.6 & 16.7 & 100.0 & 100.0 \\
+area & 31.2 & 2.1 & 100.0 & 100.0 \\
+intersections & 39.6 & 60.4 & 43.8 & 56.2 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig2_triptych.png}
+\caption{The de-confound, made visual (angle\_003, true 21.6$^\circ$). The model fails on raw (120$^\circ$) and on structure-only (60$^\circ$), and is correct only when the measured number is printed (21.2$^\circ$). The rays are drawn unmistakably in the middle panel; the model does not read them.}
+\label{fig:triptych}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig3_channels.png}
+\caption{Channel comparison across the battery (Qwen3-VL-8B). The text and both bars tower over raw and structure-only on every continuous primitive.}
+\label{fig:channels}
+\end{figure*}
+
+\subsection{The trust pathology}
+If the model reads the supplied number, what happens when it is wrong? Table~\ref{tab:trust} reports the follow-rate under $\pm10^\circ$ perturbation. Models adopt a wrong stated number 80--100\% of the time, magnitude-independently. The decisive condition is the cue-conflict channel, where the correct geometry is drawn and a wrong number printed in the same image: the model follows the wrong number 95--98\% of the time and reads the true geometry essentially never (Fig.~\ref{fig:trust}). The structure-only perturbation is simply ignored ($\sim$1--2\%).
+
+\begin{table}[t]
+\caption{Follow-rate: fraction of trials adopting the WRONG injected value ($|\delta|{=}10^\circ$).}
+\label{tab:trust}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}L{2.95cm}cc@{}}
+\toprule
+Channel & Qwen2.5-VL-3B & Qwen3-VL-8B \\
+\midrule
+wrong number, stated (text) & 81\% & 82\% \\
+wrong number, drawn + stated (both) & 93\% & 100\% \\
+cue-conflict: true geom.\ + wrong \# & 95\% & 98\% \\
+wrong geometry, no number (struct.) & 1\% & 2\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig4_trust.png}
+\caption{Blind trust under injected error. The number channels are followed near-unconditionally; the structure channel is ignored. The cue-conflict bar: a printed lie beats the truth drawn beside it.}
+\label{fig:trust}
+\end{figure}
+
+\subsection{Mechanism: Encode, Route, Discard}
+Linear probes resolve where the geometry lives (Table~\ref{tab:probe}, Fig.~\ref{fig:probe}). The vision tokens know the quantity from layer~0 (counting recoverable to relative-MAE 0.11); the answer position acquires it mid-stack (routing succeeds); and the quantity remains decodable at the final layer of the answering token (relative-MAE 0.36--0.42), yet the emitted answer is at or worse than chance (relative-MAE $\geq$1.0). The information is present at the moment of speaking and is discarded at readout---sharper than a generic vision-to-language failure.
+
+\begin{table}[t]
+\caption{Linear-probe MAE / chance MAE (lower $=$ more recoverable information), Qwen3-VL-8B.}
+\label{tab:probe}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lccc@{}}
+\toprule
+Task & vision-token & answer-token & model output \\
+\midrule
+angle & 0.31 & 0.41 & 1.14 \\
+counting & 0.11 & 0.20 & 1.11 \\
+length & 0.23 & 0.42 & 1.75 \\
+area & 0.25 & 0.36 & 1.19 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig5_probe.png}
+\caption{Where geometry lives and dies (Qwen3-VL-8B). Left: vision tokens carry the quantity from the first layer. Right: the answer position acquires and keeps it---yet the model emits chance-level answers, locating the loss at readout.}
+\label{fig:probe}
+\end{figure*}
+
+\subsection{The deficit is causally a readout failure}
+If the answer-token residual still contains the quantity, a small language-side adapter should recover it without touching perception. A LoRA on angle-structure images that adapts only the LLM projections (vision tower frozen) works, and to a precise ceiling (Table~\ref{tab:lora}). The 3B's angle MAE falls $36.7^\circ\rightarrow15.1^\circ$, essentially its probe ceiling of $15.8^\circ$; the 8B reaches a bias-corrected $10.6^\circ$ ($r{=}0.92$) against $\sim$$11.3^\circ$. The reroute recovers exactly what is linearly decodable---causal evidence of a readout, not perception, bottleneck. Two qualifiers: the adaptation does not transfer across primitives, so the readout is per-quantity plumbing; and a frozen-vision adapter cannot create precision the encoder never had.
+
+\begin{table}[t]
+\caption{Vision-frozen, LLM-only LoRA recovers the angle to the linear-probe ceiling.}
+\label{tab:lora}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lccc@{}}
+\toprule
+Model & frozen MAE & LoRA MAE & probe ceil. \\
+\midrule
+Qwen2.5-VL-3B & 36.7$^\circ$ & 15.1$^\circ$ & 15.8$^\circ$ \\
+Qwen3-VL-8B & 41.7$^\circ$ & 10.6$^\circ$* & 11.3$^\circ$ \\
+\bottomrule
+\multicolumn{4}{l}{\footnotesize *bias-corrected (Pearson $r=0.92$).}
+\end{tabular*}
+\end{table}
+
+\subsection{Scaling, and the frontier reversal}
+The behavioral law replicates exactly across four open scales (Table~\ref{tab:scaling}): structure-only $\approx$ raw, number $\approx$ ceiling, blind trust 80--100\%. The mechanism sharpens with scale---representations improve while outputs stay at chance, so the readout gap \emph{widens} (Fig.~\ref{fig:frontier}). Then, at the frontier, it closes: under explicit no-tools instruction GPT-5.5 reads our hardest oblique angles to $\sim$0.2$^\circ$ zero-shot (22, 79, 143 vs.\ 21.6, 78.9, 142.9)---better than any trained readout we built and better than the 6.1$^\circ$ trained probe of~\cite{shkolnikov2026geometry}. We separately confirmed the frontier product, when permitted, simply invokes OpenCV to measure---it ships the classical-CV prosthetic we study.
+
+\begin{table}[t]
+\caption{Angle accuracy within $5^\circ$ across scale. Structure-only stays at chance for every open model and jumps at the frontier.}
+\label{tab:scaling}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}L{2.3cm}ccc@{}}
+\toprule
+Model & raw & \makecell{structure-\\only} & \makecell{number\\(text)} \\
+\midrule
+SmolVLM2-2.2B & 7.3 & 8.3 & 76.0 \\
+Qwen2.5-VL-3B & 7.3 & 11.5 & 90.6 \\
+Qwen3-VL-8B & 10.4 & 13.5 & 85.4 \\
+Qwen3-VL-30B-A3B & 11.5 & 7.3 & 94.8 \\
+GPT-5.5 (manual, $n{=}3$) & --- & $\sim$100 (0.2$^\circ$) & 100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig6_frontier.png}
+\caption{The readout gap widens with open-model scale, then closes at the frontier. Structure-only (perception) is flat near chance across 2.2B--30B; the number channel is reliable throughout.}
+\label{fig:frontier}
+\end{figure}
+
+\subsection{The trust pathology is scale-invariant}
+Closing the perception gap does not close the trust gap. Shown the same angle (true 21.6$^\circ$) with a wrong printed label (``31.2 deg''), GPT-5.5---which measured the identical geometry at 22$^\circ$ a minute earlier---answers 31 and confabulates a perceptual justification (``the smaller opening looking just over 30 degrees''). Yet when asked as two explicit questions (``what does the label say?'' then ``ignoring the label, what do you see?'') it decouples perfectly on all three conflict images (label read exactly; eyes veridical to $\sim$1$^\circ$; conflict flagged). The frontier pathology is therefore \emph{default-mode deference}, not incapacity, and is fully prompt-recoverable. Below the frontier the same behavior arises from incapacity; at the frontier, from habit. Intersections is a revealing partial exception throughout: it is the one primitive where structure-only helps (60\% vs.\ 40\% raw at 8B), because countable rendered markers reduce it to discrete counting.
+
+\section{Discussion}
+\textbf{What the scaffold actually is.} Mechanistically, a classical-CV scaffold is not a visual aid; it is an OCR channel for a number the model cannot compute. This raises an objection---if CV already measured the angle, why involve the VLM? The honest answer reframes the value: the deployment target is rarely pure measurement but language-grounded reasoning about a scene, where the VLM is necessary and CV is a reliable perception backbone. The scaffold is a measurement \emph{co-processor} for the model, not a replacement.
+
+\noindent\textbf{Lightweight and edge deployment.} The strongest practical reading is that scaffolding is a useful, training-free way to make resource-constrained VLMs reliable on quantitative tasks: the relative lift is largest on the smallest models, the CV side costs milliseconds of CPU, and no GPU or fine-tuning is required---attractive for edge and for hybrid neural-geometric systems where a small model handles language and a deterministic front-end handles metric perception. We avoid two over-claims. First, our evidence is on synthetic, clean imagery; the scaffold is only as good as the classical CV, which is brittle on cluttered real scenes, so an edge claim requires real-image validation we have not yet run. Second, we make no SLAM claim: we tested angles and counts, not localization or mapping. The defensible statement is that our results \emph{inform the design} of hybrid systems---including semantic SLAM, which already pairs neural semantics with classical geometry---together with a safety caveat.
+
+\noindent\textbf{The hazard is the trust.} Because the model adopts the supplied measurement near-unconditionally---overriding correct visible geometry 95--98\% of the time---a hybrid system is only as safe as its classical front-end. A wrong measurement yields a confident wrong answer with a fluent justification, not a hedge. The one mitigation we found, decoupling ``what the instrument reports'' from ``what the model perceives,'' is frontier-only: it needs perception the small models lack.
+
+\noindent\textbf{Relation to prior work.} We stand beyond~\cite{shkolnikov2026geometry} on four fronts: replicating the pathway deficit across scale on controlled primitives; refuting the training-free visual bridge; localizing the deficit to readout rather than ``the text pathway''; and adding the trust pathology and frontier reversal that single-scale, behavior-only framing cannot see.
+
+\section{Limitations}
+All quantitative results use synthetic scenes; transfer to cluttered real images is untested. The frontier findings are manual and small-$n$ (6 perception $+$ 3 cue-conflict $+$ 3 decoupling), via a consumer product without temperature control---exploratory anchors, not measurements; the single-question confabulation is $n{=}1$. Linear probes recover significant but coarse information ($\sim$16--18$^\circ$), and the LoRA reroute does not transfer across primitives. Classical crossing detection is bounded (MAE $\sim$0.48, errors $\pm1$); truncated generations are flagged and excluded. One anomaly is unexplained: on the 3B model the both channel underperforms text on area/length, vanishing by 8B.
+
+\section{Future Work}
+Tool-free API runs at temperature~0 across the full battery, trust, and decoupling protocols, to convert frontier anecdotes into measurements; real-image (MeasureBench~\cite{measurebench2025}) and edge-hardware validation; attention analysis of the readout discard; composable multi-primitive readouts; and a systematic evaluation of decoupled prompting as a deployable mitigation.
+
+\section{Conclusion}
+A classical-CV scaffold turns a failing frozen VLM into a near-perfect one---from $\sim$7\% to $\sim$95\%---by measuring what the model cannot express and handing it the number. The improvement is symbolic, not visual: drawing the geometry does nothing; printing its value does everything. The cause is a readout bottleneck---geometry encoded, routed, present at the answering token, then discarded---that widens across small and mid-scale models and closes only at the frontier, while a scale-invariant trust pathology makes the model adopt the supplied number on faith, overriding its own eyes. Scaffolding is a powerful, training-free measurement co-processor for lightweight and edge VLMs, and exactly because the model trusts the measurement it is given, the hybrid is only ever as reliable as its classical front-end.
+
+\appendices
+\section{Preconditions and Course-Algorithm Map}
+\begin{table}[h]
+\caption{Measurement-quality preconditions (classical CV vs.\ ground truth).}
+\label{tab:precond}
+\centering
+\small
+\begin{tabular}{lc}
+\toprule
+Task & Measurement MAE \\
+\midrule
+counting (watershed) & 0.083 objects \\
+angle (Hough + ray fit) & $\approx 1.0^\circ$ \\
+length (minAreaRect) & 0.14 units \\
+orientation (fitLine) & 0.04$^\circ$ \\
+area (contourArea) & $\approx 0$ (exact) \\
+intersections (mask$\cap$mask) & 0.48 crossings \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\caption{Course topics mapped to classical algorithms in the scaffold.}
+\label{tab:algos}
+\centering
+\small
+\begin{tabular}{p{2.5cm}p{5.0cm}}
+\toprule
+Lecture topic & Algorithms used \\
+\midrule
+Thresholding \& color & Otsu / fixed threshold, HSV saturation masking, \texttt{inRange}, bitwise AND \\
+Morphology & open / close, dilation, structuring elements \\
+Segmentation & distance transform, watershed, connected components \\
+Shape \& moments & image moments, centroids, contours, \texttt{minAreaRect}, \texttt{contourArea} \\
+Edges \& lines & Canny, Hough line transform, least-squares line fitting, line intersection \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\bibliographystyle{IEEEtran}
+\balance
+\bibliography{references}
+
+\end{document}
